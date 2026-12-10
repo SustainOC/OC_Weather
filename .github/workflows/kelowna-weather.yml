@@ -1,0 +1,57 @@
+# Downloads Environment Canada daily mean temperatures for KELOWNA (climate ID 1123939)
+# and saves them as kelowna-1123939.csv in this repo, for the OC Utility Monitor.
+# Runs every Monday and on the 1st of each month, and can be run by hand from the Actions tab.
+
+name: Kelowna weather
+
+on:
+  schedule:
+    - cron: "0 14 * * 1"   # Mondays, 14:00 UTC
+    - cron: "0 14 1 * *"   # 1st of each month, 14:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download daily data
+        run: |
+          python3 - <<'EOF'
+          import csv, io, urllib.request, datetime
+          STATION = "1123939"
+          URL = ("https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv"
+                 "&climate_id={id}&Year={y}&Month=1&Day=1&timeframe=2&submit=Download+Data")
+          rows = {}
+          for y in range(2020, datetime.date.today().year + 1):
+              req = urllib.request.Request(URL.format(id=STATION, y=y), headers={"User-Agent": "OC-Utility-Monitor"})
+              text = urllib.request.urlopen(req, timeout=60).read().decode("utf-8-sig")
+              for r in csv.DictReader(io.StringIO(text)):
+                  d = r.get("Date/Time", "")
+                  t = next((v for k, v in r.items() if k and k.startswith("Mean Temp") and "Flag" not in k), "")
+                  if d:
+                      rows[d] = t.strip()
+          dates = sorted(rows)
+          while dates and rows[dates[-1]] == "":
+              dates.pop()
+          if len(dates) < 365:
+              raise SystemExit(f"Only {len(dates)} days came back, not saving")
+          with open("kelowna-1123939.csv", "w", newline="") as f:
+              w = csv.writer(f)
+              w.writerow(["date", "mean_temp_c"])
+              for d in dates:
+                  w.writerow([d, rows[d]])
+          print(f"Saved {dates[0]} to {dates[-1]}, {len(dates)} days")
+          EOF
+
+      - name: Save to the repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add kelowna-1123939.csv
+          git diff --cached --quiet || git commit -m "Update Kelowna daily temperatures"
+          git push
